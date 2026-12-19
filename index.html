@@ -2236,28 +2236,104 @@ async function adminLogout(){
   showToast('🚪 از حالت مدیریت خارج شدید.');
 }
 
-function chooseLoginRole(role) {
-  if (role !== 'admin') adminCreatingUser = false;
-  document.getElementById('roleSelectStep').style.display = 'none';
-  if (role === 'admin') {
-    document.getElementById('adminLoginStep').style.display = 'block';
-    document.getElementById('adminPassInput').value = '';
-    setTimeout(() => document.getElementById('adminPassInput').focus(), 100);
-  } else {
-    document.getElementById('userNameStep').style.display = 'block';
-    setTimeout(() => document.getElementById('firstNameInput').focus(), 100);
-  }
+let userEntryMode = 'register';
+let pendingVerificationId = sessionStorage.getItem('izinPendingVerification') || '';
+
+function setUserEntryMode(mode) {
+  userEntryMode = mode === 'login' ? 'login' : 'register';
+  document.getElementById('registerFields').style.display = userEntryMode === 'register' ? 'block' : 'none';
+  document.getElementById('loginFields').style.display = userEntryMode === 'login' ? 'block' : 'none';
+  document.getElementById('registerModeBtn').className = userEntryMode === 'register' ? 'btn-pri de' : 'btn-sec de';
+  document.getElementById('loginModeBtn').className = userEntryMode === 'login' ? 'btn-pri de' : 'btn-sec de';
+  document.getElementById('verificationCodeInput').value = '';
+  document.getElementById('verificationHelp').textContent = userEntryMode === 'login'
+    ? 'شناسه و سریال را وارد کنید؛ سپس کد شش‌رقمی را از مدیر دریافت کنید یا منتظر تأیید او بمانید.'
+    : 'نام و نام خانوادگی را وارد کنید؛ سپس درخواست کد شش‌رقمی را برای مدیر بفرستید.';
+  document.getElementById('userEntrySubmitBtn').textContent = pendingVerificationId ? 'Bestätigen & Anmelden' : 'Code anfordern';
 }
 
 function backToRoleSelect() {
+  adminCreatingUser = false;
   document.getElementById('adminLoginStep').style.display = 'none';
+  document.getElementById('userNameStep').style.display = 'block';
+  document.getElementById('adminPassInput').value = '';
+  setUserEntryMode('register');
+}
+
+function openAdminPasswordPrompt() {
+  if (state.role === 'admin' && apiAuthenticated) {
+    openAdminUsersModal();
+    return;
+  }
   document.getElementById('userNameStep').style.display = 'none';
-  document.getElementById('roleSelectStep').style.display = 'block';
+  document.getElementById('adminLoginStep').style.display = 'block';
+  document.getElementById('adminPassInput').value = '';
+  setTimeout(() => document.getElementById('adminPassInput').focus(), 100);
 }
 
 async function verifyAdminLogin(){
  try{const r=await apiRequest('/auth/admin',{method:'POST',body:{password:document.getElementById('adminPassInput').value.trim()}});apiAuthenticated=true;state=Object.assign(state,r.state||{});state.user=r.user;state.role='admin';closeModal('welcomeUserModal');updateAdminUI();renderUserBadge();await openAdminUsersModal();showToast('🛡️ ورود مدیر از طریق سرور انجام شد.');}
  catch(e){showToast('❌ '+e.message);}
+}
+
+function handleAdminEntryCombo(key) {
+  if (!window.adminEntryCombo) window.adminEntryCombo = new Set();
+  window.adminEntryCombo.add(key);
+  if (window.adminEntryComboTimer) clearTimeout(window.adminEntryComboTimer);
+  if (window.adminEntryCombo.size === 2) {
+    window.adminEntryCombo.clear();
+    openAdminPasswordPrompt();
+    return;
+  }
+  window.adminEntryComboTimer = setTimeout(() => {
+    const selected = [...window.adminEntryCombo][0];
+    window.adminEntryCombo.clear();
+    if (selected === 'new') openView('new-words');
+    else if (selected === 'learned') openView('learned-words');
+  }, 750);
+}
+
+async function openAdminVerificationModal() {
+  if (state.role !== 'admin' || !apiAuthenticated) { showToast('دسترسی مدیر لازم است.'); return; }
+  closeModal('adminUsersModal');
+  const box = document.getElementById('adminVerificationList');
+  box.innerHTML = '<p class="de">Lade Anfragen...</p>';
+  document.getElementById('adminVerificationModal').classList.add('open');
+  try {
+    const result = await apiRequest('/admin/verification-requests');
+    const requests = result.requests || [];
+    if (!requests.length) {
+      box.innerHTML = '<p class="de" style="text-align:center;padding:18px;">Keine offenen Anfragen.</p>';
+      return;
+    }
+    box.innerHTML = requests.map(r => `
+      <div class="lesson-box" style="margin:8px 0;padding:12px;">
+        <div style="font-weight:800;">${escapeHTML((r.firstName||'')+' '+(r.lastName||''))}</div>
+        <div class="de" style="font-size:12px;color:var(--text-muted);">${r.mode === 'login' ? 'Bestehendes Konto · ID '+escapeHTML(String(r.userId||'')) : 'Neues Konto'}</div>
+        <div class="de" style="font-size:25px;letter-spacing:5px;color:var(--gold-light);text-align:center;margin:8px 0;">${escapeHTML(r.code)}</div>
+        <div class="de" style="font-size:11px;">Status: ${r.status === 'approved' ? 'Freigegeben' : 'Wartet auf Bestätigung'}</div>
+        <div class="nav-actions" style="margin-top:8px;">
+          <button class="btn-pri de" onclick="approveVerificationRequest('${r.id}')">Freigeben</button>
+          <button class="btn-sec de" onclick="deleteVerificationRequest('${r.id}')">Löschen</button>
+        </div>
+      </div>`).join('');
+  } catch(e) { box.innerHTML = '<p style="color:#fda4af;">'+escapeHTML(e.message)+'</p>'; }
+}
+
+async function approveVerificationRequest(id) {
+  try {
+    await apiRequest('/admin/verification-requests/'+encodeURIComponent(id)+'/approve',{method:'POST'});
+    showToast('✅ درخواست تأیید شد؛ کاربر می‌تواند بدون کد وارد شود.');
+    await openAdminVerificationModal();
+  } catch(e) { showToast('❌ '+e.message); }
+}
+
+async function deleteVerificationRequest(id) {
+  try {
+    await apiRequest('/admin/verification-requests/'+encodeURIComponent(id),{method:'DELETE'});
+    showToast('درخواست حذف شد.');
+    await openAdminVerificationModal();
+  } catch(e) { showToast('❌ '+e.message); }
 }
 
 let editingUserIndex = null;
@@ -2395,9 +2471,9 @@ function switchToUserAccount(idx) {
 function adminCreateNewUser() {
   adminCreatingUser = true;
   closeModal('adminUsersModal');
-  document.getElementById('roleSelectStep').style.display = 'none';
   document.getElementById('adminLoginStep').style.display = 'none';
   document.getElementById('userNameStep').style.display = 'block';
+  setUserEntryMode('register');
   document.getElementById('firstNameInput').value = '';
   document.getElementById('lastNameInput').value = '';
   document.getElementById('welcomeUserModal').classList.add('open');
@@ -2423,27 +2499,50 @@ function checkUserProfile() {
 async function saveUserProfile() {
   const fn = document.getElementById('firstNameInput').value.trim();
   const ln = document.getElementById('lastNameInput').value.trim();
-  if (!fn || !ln) {
-    showToast('⚠️ لطفاً نام و نام خانوادگی (یا ID و سریال ۴ رقمی) را وارد کنید.');
-    return;
-  }
+  const loginId = document.getElementById('loginIdInput').value.trim();
+  const loginSerial = document.getElementById('loginSerialInput').value.trim();
+
   if (adminCreatingUser && state.role === 'admin') {
+    if (!fn || !ln) { showToast('نام و نام خانوادگی را وارد کنید.'); return; }
     try {
-      await apiRequest('/admin/users', { method: 'POST', body: { firstName: fn, lastName: ln } });
+      await apiRequest('/admin/users', { method:'POST', body:{ firstName:fn, lastName:ln } });
       adminCreatingUser = false;
       closeModal('welcomeUserModal');
       document.getElementById('firstNameInput').value = '';
       document.getElementById('lastNameInput').value = '';
       showToast(`✅ حساب کاربری ${fn} ${ln} ساخته شد.`);
       await openAdminUsersModal();
-    } catch (e) { showToast('❌ '+e.message); }
+    } catch(e) { showToast('❌ '+e.message); }
     return;
   }
+
   try {
-    const isIdLogin = /^\d+$/.test(fn) && /^\d{4}$/.test(ln);
-    const result = isIdLogin
-      ? await apiRequest('/auth/login', { method: 'POST', body: { id: fn, serial: ln } })
-      : await apiRequest('/auth/register', { method: 'POST', body: { firstName: fn, lastName: ln } });
+    if (!pendingVerificationId) {
+      const body = userEntryMode === 'login'
+        ? { mode:'login', id:loginId, serial:loginSerial }
+        : { mode:'register', firstName:fn, lastName:ln };
+      if (userEntryMode === 'login' && (!loginId || !/^\\d{4}$/.test(loginSerial))) {
+        showToast('شناسه و سریال چهاررقمی را وارد کنید.'); return;
+      }
+      if (userEntryMode === 'register' && (!fn || !ln)) {
+        showToast('نام و نام خانوادگی را وارد کنید.'); return;
+      }
+      const requested = await apiRequest('/auth/request-code', { method:'POST', body });
+      pendingVerificationId = requested.requestId;
+      sessionStorage.setItem('izinPendingVerification', pendingVerificationId);
+      document.getElementById('userEntrySubmitBtn').textContent = 'Bestätigen & Anmelden';
+      showToast('📨 درخواست ثبت شد. کد را از مدیر دریافت کنید یا از او بخواهید درخواست را تأیید کند.');
+      return;
+    }
+
+    const result = await apiRequest('/auth/complete-verification', {
+      method:'POST',
+      body:{ requestId:pendingVerificationId, code:document.getElementById('verificationCodeInput').value.trim() }
+    });
+    pendingVerificationId = '';
+    sessionStorage.removeItem('izinPendingVerification');
+    document.getElementById('verificationCodeInput').value = '';
+    document.getElementById('userEntrySubmitBtn').textContent = 'Code anfordern';
     apiAuthenticated = true;
     state = mergeAppState(result.state || {});
     state.user = result.user;
@@ -2455,8 +2554,8 @@ async function saveUserProfile() {
     renderDashboard();
     openView('home');
     saveState();
-    showToast(isIdLogin ? `👋 خوش آمدید ${result.user.firstName}!` : `خوش آمدید ${fn} ${ln} عزیز! 🌹 شناسه: ${result.user.id} | سریال: ${result.user.serial}`);
-  } catch (e) { showToast('❌ '+e.message); }
+    showToast(`👋 خوش آمدید ${result.user.firstName}!`);
+  } catch(e) { showToast('❌ '+e.message); }
 }
 function renderUserBadge() {
   const badge = document.getElementById('studentNameBadge');
@@ -5526,6 +5625,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (e.key === 'Enter') resetLearningProgress();
   });
   document.getElementById('lastNameInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveUserProfile();
+  });
+  document.getElementById('verificationCodeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveUserProfile();
+  });
+  document.getElementById('loginSerialInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') saveUserProfile();
   });
   document.getElementById('adminPassInput').addEventListener('keydown', (e) => {
