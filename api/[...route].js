@@ -303,6 +303,7 @@ export default async function handler(req, res) {
     }
 
     if (path === '/auth/register' && req.method === 'POST') {
+      throw fail('برای ثبت‌نام باید ابتدا درخواست کد تأیید ارسال شود.', 403);
       const { firstName, lastName } = req.body || {};
       if (!validName(firstName) || !validName(lastName)) throw fail('نام و نام خانوادگی الزامی است (حداکثر ۸۰ نویسه).');
       const first = firstName.trim();
@@ -328,6 +329,7 @@ export default async function handler(req, res) {
     }
 
     if (path === '/auth/login' && req.method === 'POST') {
+      throw fail('برای ورود با شناسه و سریال باید ابتدا درخواست کد تأیید ارسال شود.', 403);
       const { id, serial } = req.body || {};
       if (!/^\d+$/.test(String(id || '')) || !validSerial(serial)) throw fail('شناسه یا سریال نادرست است.', 401);
       const rows = await db(`app_users?select=*&id=eq.${Number(id)}&serial=eq.${encodeURIComponent(String(serial))}&limit=1`);
