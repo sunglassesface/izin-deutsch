@@ -1262,6 +1262,7 @@
 
   /* Hamburger Menu (Admin Users Drawer) */
   .hamburger-btn {
+    position: relative;
     background: rgba(255, 255, 255, 0.1);
     border: 1px solid var(--border);
     color: var(--text);
@@ -1278,6 +1279,10 @@
   }
   .hamburger-btn.visible { display: flex; }
   .hamburger-btn:active { transform: scale(0.93); }
+  .admin-notification-dot { display:none; position:absolute; top:-4px; right:-4px; width:11px; height:11px; border-radius:50%; background:#ef4444; border:2px solid var(--header-bg); box-shadow:0 0 0 2px rgba(239,68,68,.18); }
+  .admin-notification-dot.active { display:block; }
+  .verification-menu-btn { position:relative; }
+  .verification-menu-btn .admin-notification-dot { top:5px; right:8px; border-color:var(--card-solid); }
 
   .role-grid {
     display: grid;
@@ -1435,7 +1440,7 @@
     </div>
     <div class="header-right-actions">
       <div class="score-badge">امتیاز: <span id="hdrScore">0</span></div>
-      <button class="hamburger-btn" id="adminMenuBtn" onclick="openAdminUsersModal()" title="Benutzer verwalten">☰</button>
+      <button class="hamburger-btn" id="adminMenuBtn" onclick="openAdminUsersModal()" title="Benutzer verwalten">☰<span id="adminRequestDot" class="admin-notification-dot" aria-label="درخواست جدید"></span></button>
       <button class="settings-btn" onclick="openSettingsMenuModal()" title="Einstellungen">⚙️</button>
     </div>
   </div>
@@ -1819,7 +1824,8 @@
       <p id="verificationHelp" style="font-size:12px;color:var(--text-muted);text-align:center;margin:5px 0 10px;">ابتدا درخواست کد را ارسال کنید؛ مدیر کد شش‌رقمی را در اختیار شما می‌گذارد یا درخواست را تأیید می‌کند.</p>
       <div class="nav-actions" style="margin-top:6px;">
         <button class="btn-sec de" onclick="backToRoleSelect()">Zurück</button>
-        <button class="btn-pri de" id="userEntrySubmitBtn" onclick="saveUserProfile()">Code anfordern / Anmelden</button>
+        $1
+        <button class="btn-sec de" id="cancelVerificationBtn" style="display:none;" onclick="cancelPendingVerification()">Anfrage abbrechen</button>
       </div>
     </div>
     <div id="adminLoginStep" style="display:none;">
@@ -1965,9 +1971,9 @@
     <button class="btn-sec" style="width:100%; margin-bottom:10px; border-color:var(--emerald); color:#6ee7b7; font-size:13px;" onclick="closeModal('adminUsersModal'); openAdminPasswordsModal();">
       🔑 تغییر رمزهای برنامه (Passwörter ändern)
     </button>
-    <button class="btn-sec de" style="width:100%; margin-bottom:10px; border-color:var(--gold); color:var(--gold-light); font-size:13px;" onclick="openAdminVerificationModal()">
-      🔐 Code-Verifizierung (Bestätigungsanfragen)
-    </button>
+    <button class="btn-sec de verification-menu-btn" style="width:100%; margin-bottom:10px; border-color:var(--gold); color:var(--gold-light); font-size:13px;" onclick="openAdminVerificationModal()">
+       🔐 Code-Verifizierung (Bestätigungsanfragen)<span id="adminVerificationDot" class="admin-notification-dot" aria-label="درخواست جدید"></span>
+     </button>
     <div id="adminUsersListContainer" style="max-height:48vh; overflow-y:auto;"></div>
     <div class="nav-actions">
       <button class="btn-sec" onclick="adminCreateNewUser()">+ کاربر جدید</button>
@@ -2066,12 +2072,19 @@ let apiAuthenticated = false;
 let apiBusy = false;
 let adminCreatingUser = false;
 async function apiRequest(path, options={}) {
-  const response = await fetch(API_BASE + path, { credentials:'include', ...options,
-    headers:{'Content-Type':'application/json', ...(options.headers||{})},
-    body: options.body && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body });
-  const payload = await response.json().catch(()=>({}));
-  if (!response.ok) throw new Error(payload.error || `خطای سرور (${response.status})`);
-  return payload;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(API_BASE + path, { credentials:'include', ...options, signal:controller.signal,
+      headers:{'Content-Type':'application/json', ...(options.headers||{})},
+      body: options.body && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body });
+    const payload = await response.json().catch(()=>({}));
+    if (!response.ok) throw new Error(payload.error || `خطای سرور (${response.status})`);
+    return payload;
+  } catch(error) {
+    if (error.name === 'AbortError') throw new Error('پاسخ سرور در ۱۵ ثانیه دریافت نشد؛ اتصال را بررسی و دوباره تلاش کنید.');
+    throw error;
+  } finally { clearTimeout(timeout); }
 }
 function getLocalGlobalLocks(){ return JSON.parse(JSON.stringify(memoryGlobalLocks)); }
 function saveLocalGlobalLocks(cfg){ memoryGlobalLocks = cfg || {demoMode:false,demoOverrides:{}}; if(state?.role==='admin' && apiAuthenticated) apiRequest('/admin/settings/demo',{method:'PUT',body:{config:memoryGlobalLocks}}).catch(e=>showToast('❌ ذخیره تنظیمات سراسری انجام نشد: '+e.message)); }
@@ -2227,6 +2240,7 @@ async function adminLogout(){
   syncCurrentUserToRegistry();
   try{await flushStateSave(); await apiRequest('/auth/logout',{method:'POST'});}catch(e){showToast('⚠️ خروج از سرور کامل نشد: '+e.message);}
   apiAuthenticated=false;
+  stopAdminRequestBadgePolling();
   closeModal('settingsMenuModal');
   state.role = null;
   saveState();
@@ -2236,9 +2250,31 @@ async function adminLogout(){
   showToast('🚪 از حالت مدیریت خارج شدید.');
 }
 
-let userEntryMode = 'register';
+let userEntryMode = sessionStorage.getItem('izinPendingVerificationMode') || 'register';
 let pendingVerificationId = sessionStorage.getItem('izinPendingVerification') || '';
 let pendingVerificationMode = sessionStorage.getItem('izinPendingVerificationMode') || '';
+let pendingRegistrationFirstName = sessionStorage.getItem('izinPendingFirstName') || '';
+let pendingRegistrationLastName = sessionStorage.getItem('izinPendingLastName') || '';
+
+function syncPendingVerificationUI() {
+  const first = document.getElementById('firstNameInput'), last = document.getElementById('lastNameInput');
+  const code = document.getElementById('verificationCodeInput'), submit = document.getElementById('userEntrySubmitBtn');
+  const cancel = document.getElementById('cancelVerificationBtn');
+  if (pendingVerificationId && pendingVerificationMode === 'register') {
+    first.value = pendingRegistrationFirstName; last.value = pendingRegistrationLastName;
+    first.disabled = true; last.disabled = true;
+  } else { first.disabled = false; last.disabled = false; }
+  if (code) code.disabled = !pendingVerificationId;
+  if (submit) submit.textContent = pendingVerificationId ? 'Bestätigen & Anmelden' : 'Code anfordern';
+  if (cancel) cancel.style.display = pendingVerificationId ? 'inline-block' : 'none';
+}
+function clearPendingVerificationLocal() {
+  pendingVerificationId = ''; pendingVerificationMode = '';
+  pendingRegistrationFirstName = ''; pendingRegistrationLastName = '';
+  ['izinPendingVerification','izinPendingVerificationMode','izinPendingFirstName','izinPendingLastName'].forEach(k => sessionStorage.removeItem(k));
+  document.getElementById('verificationCodeInput').value = '';
+  syncPendingVerificationUI();
+}
 
 function setUserEntryMode(mode) {
   const nextMode = mode === 'login' ? 'login' : 'register';
@@ -2251,11 +2287,20 @@ function setUserEntryMode(mode) {
   document.getElementById('loginFields').style.display = userEntryMode === 'login' ? 'block' : 'none';
   document.getElementById('registerModeBtn').className = userEntryMode === 'register' ? 'btn-pri de' : 'btn-sec de';
   document.getElementById('loginModeBtn').className = userEntryMode === 'login' ? 'btn-pri de' : 'btn-sec de';
-  document.getElementById('verificationCodeInput').value = '';
+  if (!pendingVerificationId) document.getElementById('verificationCodeInput').value = '';
   document.getElementById('verificationHelp').textContent = userEntryMode === 'login'
     ? 'شناسه و سریال را وارد کنید؛ سپس کد شش‌رقمی را از مدیر دریافت کنید یا منتظر تأیید او بمانید.'
     : 'نام و نام خانوادگی را وارد کنید؛ سپس درخواست کد شش‌رقمی را برای مدیر بفرستید.';
   document.getElementById('userEntrySubmitBtn').textContent = pendingVerificationId ? 'Bestätigen & Anmelden' : 'Code anfordern';
+  syncPendingVerificationUI();
+}
+async function cancelPendingVerification() {
+  if (!pendingVerificationId) return;
+  try {
+    await apiRequest('/auth/cancel-code', { method:'POST', body:{ requestId:pendingVerificationId } });
+    clearPendingVerificationLocal();
+    showToast('درخواست لغو و از فهرست مدیر حذف شد. اکنون می‌توانید دوباره درخواست بدهید.');
+  } catch(e) { showToast('❌ لغو درخواست انجام نشد: '+e.message); }
 }
 
 function backToRoleSelect() {
@@ -2280,7 +2325,7 @@ function openAdminPasswordPrompt() {
 }
 
 async function verifyAdminLogin(){
- try{const r=await apiRequest('/auth/admin',{method:'POST',body:{password:document.getElementById('adminPassInput').value.trim()}});apiAuthenticated=true;state=Object.assign(state,r.state||{});state.user=r.user;state.role='admin';closeModal('welcomeUserModal');updateAdminUI();renderUserBadge();await openAdminUsersModal();showToast('🛡️ ورود مدیر از طریق سرور انجام شد.');}
+ try{const r=await apiRequest('/auth/admin',{method:'POST',body:{password:document.getElementById('adminPassInput').value.trim()}});apiAuthenticated=true;state=Object.assign(state,r.state||{});state.user=r.user;state.role='admin';closeModal('welcomeUserModal');updateAdminUI();renderUserBadge();startAdminRequestBadgePolling();await openAdminUsersModal();showToast('🛡️ ورود مدیر از طریق سرور انجام شد.');}
  catch(e){showToast('❌ '+e.message);}
 }
 
@@ -2288,6 +2333,29 @@ function handleAdminEntryCombo(key) {
   // Kept only for backwards compatibility; admin access uses simultaneous Akkusativ + Fehler touches.
   if (key === 'new') openView('new-words');
   else if (key === 'learned') openView('learned-words');
+}
+
+let adminRequestBadgeTimer = null;
+async function refreshAdminRequestBadge() {
+  if (state.role !== 'admin' || !apiAuthenticated) return;
+  try {
+    const result = await apiRequest('/admin/verification-requests');
+    const pending = (result.requests || []).some(r => r.status === 'pending');
+    ['adminRequestDot','adminVerificationDot'].forEach(id => {
+      const dot = document.getElementById(id);
+      if (dot) dot.classList.toggle('active', pending);
+    });
+  } catch(e) {}
+}
+function startAdminRequestBadgePolling() {
+  if (adminRequestBadgeTimer) clearInterval(adminRequestBadgeTimer);
+  refreshAdminRequestBadge();
+  adminRequestBadgeTimer = setInterval(refreshAdminRequestBadge, 20000);
+}
+function stopAdminRequestBadgePolling() {
+  if (adminRequestBadgeTimer) clearInterval(adminRequestBadgeTimer);
+  adminRequestBadgeTimer = null;
+  ['adminRequestDot','adminVerificationDot'].forEach(id => document.getElementById(id)?.classList.remove('active'));
 }
 
 async function openAdminVerificationModal() {
@@ -2299,6 +2367,7 @@ async function openAdminVerificationModal() {
   try {
     const result = await apiRequest('/admin/verification-requests');
     const requests = result.requests || [];
+    await refreshAdminRequestBadge();
     if (!requests.length) {
       box.innerHTML = '<p class="de" style="text-align:center;padding:18px;">Keine offenen Anfragen.</p>';
       return;
@@ -2336,18 +2405,24 @@ async function deleteVerificationRequest(id) {
 let editingUserIndex = null;
 
 async function openAdminUsersModal() {
-  if (state.role !== 'admin') {
-    showToast('🔒 این بخش فقط برای Administrator فعال است.');
+  if (state.role !== 'admin' || !apiAuthenticated) {
+    showToast('🔒 نشست معتبر مدیر لازم است؛ دوباره وارد پنل شوید.');
     return;
   }
-  syncCurrentUserToRegistry();
-  try { const cfg = await apiRequest('/admin/settings/demo'); if (cfg.config) memoryGlobalLocks = cfg.config; } catch(e) { showToast('⚠️ تنظیمات سراسری از سرور دریافت نشد: '+e.message); }
   const container = document.getElementById('adminUsersListContainer');
-  container.innerHTML = '<div style="text-align:center; padding:18px; color:var(--gold-light);">⏳ در حال دریافت لیست آنلاین کاربران از سرور...</div>';
   document.getElementById('adminUsersModal').classList.add('open');
-
-  let list = getUsersRegistry();
-  try{const r=await apiRequest('/admin/users');list=r.users||[];memoryUsersRegistry=list;}catch(e){container.innerHTML='<div style="color:#fda4af">خطا در دریافت کاربران: '+e.message+'</div>';return;}
+  container.innerHTML = '<div style="text-align:center; padding:18px; color:var(--gold-light);">⏳ در حال دریافت لیست آنلاین کاربران از سرور...</div>';
+  syncCurrentUserToRegistry();
+  startAdminRequestBadgePolling();
+  const results = await Promise.allSettled([apiRequest('/admin/settings/demo'), apiRequest('/admin/users')]);
+  if (results[0].status === 'fulfilled' && results[0].value.config) memoryGlobalLocks = results[0].value.config;
+  else if (results[0].status === 'rejected') showToast('⚠️ تنظیمات سراسری دریافت نشد: '+results[0].reason.message);
+  if (results[1].status === 'rejected') {
+    container.innerHTML = '<div style="color:#fda4af;padding:12px;">خطا در دریافت کاربران: '+escapeHTML(results[1].reason.message)+'<br><button class="btn-sec" onclick="openAdminUsersModal()">تلاش دوباره</button></div>';
+    return;
+  }
+  const list = results[1].value.users || [];
+  memoryUsersRegistry = list;
   let cloudBadge = '<div style="font-size:11px; color:var(--text-muted); margin-bottom:8px; text-align:center;">☁️ اطلاعات کاربران از پایگاه داده سرور دریافت شده است</div>';
 
 
@@ -2548,7 +2623,12 @@ async function saveUserProfile() {
       pendingVerificationMode = userEntryMode;
       sessionStorage.setItem('izinPendingVerification', pendingVerificationId);
       sessionStorage.setItem('izinPendingVerificationMode', pendingVerificationMode);
-      document.getElementById('userEntrySubmitBtn').textContent = 'Bestätigen & Anmelden';
+      if (userEntryMode === 'register') {
+        pendingRegistrationFirstName = fn; pendingRegistrationLastName = ln;
+        sessionStorage.setItem('izinPendingFirstName', fn);
+        sessionStorage.setItem('izinPendingLastName', ln);
+      }
+      syncPendingVerificationUI();
       showToast('📨 درخواست ثبت شد. کد را از مدیر دریافت کنید یا از او بخواهید درخواست را تأیید کند.');
       return;
     }
@@ -2557,12 +2637,7 @@ async function saveUserProfile() {
       method:'POST',
       body:{ requestId:pendingVerificationId, code:document.getElementById('verificationCodeInput').value.trim() }
     });
-    pendingVerificationId = '';
-    sessionStorage.removeItem('izinPendingVerification');
-    sessionStorage.removeItem('izinPendingVerificationMode');
-    pendingVerificationMode = '';
-    document.getElementById('verificationCodeInput').value = '';
-    document.getElementById('userEntrySubmitBtn').textContent = 'Code anfordern';
+    clearPendingVerificationLocal();
     apiAuthenticated = true;
     state = mergeAppState(result.state || {});
     state.user = result.user;
@@ -5670,6 +5745,16 @@ function retryMistakeText(kind, stageId, qid, inputId, ans, isWrite) {
 
 // ==================== INITIALIZATION & AUTO-RESTORE ====================
 window.addEventListener('DOMContentLoaded', async () => {
+  if (pendingVerificationId) {
+    userEntryMode = pendingVerificationMode || 'register';
+    if (userEntryMode === 'register') {
+      document.getElementById('firstNameInput').value = pendingRegistrationFirstName;
+      document.getElementById('lastNameInput').value = pendingRegistrationLastName;
+    }
+    document.getElementById('registerFields').style.display = userEntryMode === 'register' ? 'block' : 'none';
+    document.getElementById('loginFields').style.display = userEntryMode === 'login' ? 'block' : 'none';
+    syncPendingVerificationUI();
+  }
   await loadState();
   setTheme(state.theme || 'obsidian');
   setupTheoryHiddenCombo();
