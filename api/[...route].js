@@ -44,11 +44,20 @@ const redisEnv = () => ({
 async function redis(command, ...args) {
   const { url, token } = redisEnv();
   if (!url || !token) throw new Error('Server configuration is missing: KV_REST_API_URL / KV_REST_API_TOKEN');
-  const response = await fetch(url.replace(/\/$/, ''), {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify([command, ...args.map(v => String(v))])
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let response;
+  try {
+    response = await fetch(url.replace(/\/$/, ''), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify([command, ...args.map(v => String(v))]),
+      signal: controller.signal
+    });
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('اتصال به پایگاه داده بیش از ۱۰ ثانیه طول کشید. دوباره تلاش کنید.');
+    throw error;
+  } finally { clearTimeout(timeout); }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.error) throw new Error('Redis request failed');
   return payload.result;
@@ -263,6 +272,20 @@ export default async function handler(req, res) {
       await redis('SET', `izin:verification:${requestId}`, JSON.stringify(record));
       await redis('SADD', 'izin:verification-requests', requestId);
       return json(res, 201, { requestId, message:'درخواست کد تأیید برای مدیر ارسال شد.' });
+    }
+
+    if (path === '/auth/cancel-code' && req.method === 'POST') {
+      const requestId = String(req.body?.requestId || '');
+      if (!/^[a-f0-9]{36}$/.test(requestId)) throw fail('شناسه درخواست معتبر نیست.');
+      const key = `izin:verification:${requestId}`;
+      const raw = await redis('GET', key);
+      if (!raw) return json(res, 200, { ok:true, alreadyCancelled:true });
+      let record;
+      try { record = JSON.parse(raw); } catch { throw fail('درخواست تأیید نامعتبر است.', 400); }
+      if (!['register','login'].includes(record.mode)) throw fail('نوع درخواست معتبر نیست.', 400);
+      await redis('DEL', key);
+      await redis('SREM', 'izin:verification-requests', requestId);
+      return json(res, 200, { ok:true });
     }
 
     if (path === '/auth/complete-verification' && req.method === 'POST') {
