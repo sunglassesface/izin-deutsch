@@ -2521,7 +2521,7 @@ async function saveUserProfile() {
       const body = userEntryMode === 'login'
         ? { mode:'login', id:loginId, serial:loginSerial }
         : { mode:'register', firstName:fn, lastName:ln };
-      if (userEntryMode === 'login' && (!loginId || !/^\\d{4}$/.test(loginSerial))) {
+      if (userEntryMode === 'login' && (!loginId || !/^\d{4}$/.test(loginSerial))) {
         showToast('شناسه و سریال چهاررقمی را وارد کنید.'); return;
       }
       if (userEntryMode === 'register' && (!fn || !ln)) {
