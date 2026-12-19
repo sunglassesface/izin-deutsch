@@ -2264,7 +2264,6 @@ function syncPendingVerificationUI() {
     first.value = pendingRegistrationFirstName; last.value = pendingRegistrationLastName;
     first.disabled = true; last.disabled = true;
   } else { first.disabled = false; last.disabled = false; }
-  if (code) code.disabled = !pendingVerificationId;
   if (submit) submit.textContent = pendingVerificationId ? 'Bestätigen & Anmelden' : 'Code anfordern';
   if (cancel) cancel.style.display = pendingVerificationId ? 'inline-block' : 'none';
 }
