@@ -339,6 +339,20 @@ export default async function handler(req, res) {
       return json(res, 200, { user: userDto(user), state: user.data || {} });
     }
 
+    if (path === '/auth/admin-id' && req.method === 'POST') {
+      const { id, serial, password } = req.body || {};
+      if (String(id) !== '1' || String(serial) !== '8168') throw fail('شناسه یا سریال مدیر نادرست است.', 401);
+      const rows = await db('app_users?select=id,locked&id=eq.1&serial=eq.8168&limit=1');
+      const account = rows[0];
+      if (!account || account.locked) throw fail('حساب مدیر با شناسه و سریال تعیین‌شده پیدا نشد یا غیرفعال است.', 401);
+      if (typeof password !== 'string' || password.length < 1 || password.length > 256) throw fail('رمز مدیر را وارد کنید.', 401);
+      const stored = await readSetting('admin_password_hash') || process.env.ADMIN_PASSWORD_HASH;
+      const valid = stored ? passwordMatches(password, stored) : constantTimeTextEquals(password, process.env.ADMIN_PASSWORD);
+      if (!valid) throw fail('رمز مدیر اشتباه است.', 401);
+      setSession(res, { role: 'admin', uid: 0 });
+      return json(res, 200, { user: { id: -1, firstName: 'Administrator', lastName: '', role: 'admin' }, state: {} });
+    }
+
     if (path === '/auth/admin' && req.method === 'POST') {
       const password = req.body?.password;
       if (typeof password !== 'string' || password.length < 1 || password.length > 256) throw fail('رمز مدیر را وارد کنید.', 401);
