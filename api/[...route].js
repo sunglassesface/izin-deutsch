@@ -228,7 +228,10 @@ export default async function handler(req, res) {
     const queryPath = '/' + (Array.isArray(route) ? route.join('/') : route || '');
     const requestPath = new URL(req.url || '/', 'http://localhost').pathname;
     const normalizedPath = requestPath.replace(/^\/api(?=\/|$)/, '') || '/';
-    const path = normalizedPath !== '/' ? normalizedPath : queryPath;
+    // Vercel may expose the catch-all parameter separately from req.url.
+    // Prefer the parsed route parameter when present; otherwise use the URL path.
+    const hasRouteParam = route !== undefined && route !== null;
+    const path = hasRouteParam ? queryPath : normalizedPath;
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) assertSameOrigin(req);
     if (req.body && JSON.stringify(req.body).length > 1_000_000) throw fail('حجم اطلاعات ارسالی بیش از حد مجاز است.', 413);
 
