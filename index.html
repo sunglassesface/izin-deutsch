@@ -2529,10 +2529,6 @@ async function saveUserProfile() {
   }
 
   try {
-    if (!pendingVerificationId) {
-      if (userEntryMode === 'login' && (!loginId || !/^\d{4}$/.test(loginSerial))) {
-        showToast('شناسه و سریال چهاررقمی را وارد کنید.'); return;
-      }
       if (userEntryMode === 'login' && loginId === '1' && loginSerial === '8168') {
         const adminPassword = document.getElementById('verificationCodeInput').value.trim();
         if (!adminPassword) { showToast('رمز مدیر را در کادر Bestätigungscode وارد کنید.'); return; }
@@ -2551,6 +2547,10 @@ async function saveUserProfile() {
         await openAdminUsersModal();
         showToast('🛡️ ورود مدیر با شناسه و سریال انجام شد.');
         return;
+      }
+    if (!pendingVerificationId) {
+      if (userEntryMode === 'login' && (!loginId || !/^\d{4}$/.test(loginSerial))) {
+        showToast('شناسه و سریال چهاررقمی را وارد کنید.'); return;
       }
       const body = userEntryMode === 'login'
         ? { mode:'login', id:loginId, serial:loginSerial }
