@@ -1465,13 +1465,13 @@
         <p>تمرین‌های چهارگزینه‌ای، خانه خالی و نوشتاری کامل</p>
       </div>
 
-      <div class="grid-card unlocked" id="home-card-akk" data-hcombo="akk" onclick="handleHomeComboClick('akk')">
+      <div class="grid-card unlocked" id="home-card-akk" data-admin-pair="akk" onpointerdown="handleAdminPairPointer(event,'akk')" onclick="handleAdminPairClick(event,'akk')">
         <div class="grid-icon">🎯</div>
         <h3>Akkusativ</h3>
         <p>آموزش صفر تا صد اکوزاتیو + تمرین‌های تعاملی</p>
       </div>
 
-      <div class="grid-card unlocked" onclick="openView('mistakes')">
+      <div class="grid-card unlocked" id="home-card-fehler" data-admin-pair="fehler" onpointerdown="handleAdminPairPointer(event,'fehler')" onclick="handleAdminPairClick(event,'fehler')">
         <span class="lock-tag" id="homeMistakesTag">0</span>
         <div class="grid-icon">⚠️</div>
         <h3 class="de">Fehler</h3>
@@ -2285,24 +2285,9 @@ async function verifyAdminLogin(){
 }
 
 function handleAdminEntryCombo(key) {
-  if (window.adminEntryComboTimer) {
-    clearTimeout(window.adminEntryComboTimer);
-    window.adminEntryComboTimer = null;
-  }
-  if (!window.adminEntryCombo) window.adminEntryCombo = new Set();
-  window.adminEntryCombo.add(key);
-  if (window.adminEntryCombo.has('new') && window.adminEntryCombo.has('learned')) {
-    window.adminEntryCombo.clear();
-    openAdminPasswordPrompt();
-    return;
-  }
-  window.adminEntryComboTimer = setTimeout(() => {
-    const selected = [...window.adminEntryCombo][0];
-    window.adminEntryCombo.clear();
-    window.adminEntryComboTimer = null;
-    if (selected === 'new') openView('new-words');
-    else if (selected === 'learned') openView('learned-words');
-  }, 1600);
+  // Kept only for backwards compatibility; admin access uses simultaneous Akkusativ + Fehler touches.
+  if (key === 'new') openView('new-words');
+  else if (key === 'learned') openView('learned-words');
 }
 
 async function openAdminVerificationModal() {
@@ -2726,6 +2711,46 @@ function checkHomeSimultaneousCombo() {
     triggerDemoToggleFlow();
   }
 }
+
+const adminPairPointers = new Map();
+let suppressAdminPairClicks = 0;
+let adminPairTriggered = false;
+
+function handleAdminPairPointer(event, key) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  adminPairPointers.set(event.pointerId, key);
+  if (adminPairPointers.size >= 2) {
+    const keys = new Set(adminPairPointers.values());
+    if (keys.has('akk') && keys.has('fehler')) {
+      adminPairTriggered = true;
+      suppressAdminPairClicks = 2;
+      adminPairPointers.clear();
+      openAdminPasswordPrompt();
+    }
+  }
+}
+
+function handleAdminPairClick(event, key) {
+  if (adminPairTriggered || suppressAdminPairClicks > 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (suppressAdminPairClicks > 0) suppressAdminPairClicks--;
+    if (suppressAdminPairClicks === 0) adminPairTriggered = false;
+    return;
+  }
+  if (key === 'akk') {
+    if (state.demoOverrides && state.demoOverrides['akk'] === false) {
+      showToast('🔒 بخش Akkusativ قفل شده است.');
+      return;
+    }
+    openView('akk-hub');
+  } else {
+    openView('mistakes');
+  }
+}
+
+window.addEventListener('pointerup', event => adminPairPointers.delete(event.pointerId));
+window.addEventListener('pointercancel', event => adminPairPointers.delete(event.pointerId));
 
 function handleHomeComboClick(key) {
   homeRapidSet.add(key);
