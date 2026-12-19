@@ -408,7 +408,13 @@ export default async function handler(req, res) {
         if (!raw) return null;
         try {
           const r = JSON.parse(raw);
-          return { id:r.id, mode:r.mode, firstName:r.firstName || '', lastName:r.lastName || '', userId:r.userId || null, code:r.code, status:r.status, createdAt:r.createdAt };
+          let firstName = r.firstName || '', lastName = r.lastName || '';
+          if (r.mode === 'login' && r.userId) {
+            const user = await getUser(r.userId);
+            firstName = user?.first_name || '';
+            lastName = user?.last_name || '';
+          }
+          return { id:r.id, mode:r.mode, firstName, lastName, userId:r.userId || null, code:r.code, status:r.status, createdAt:r.createdAt };
         } catch { return null; }
       }))).filter(Boolean).sort((a,b) => String(a.createdAt).localeCompare(String(b.createdAt)));
       return json(res, 200, { requests });
