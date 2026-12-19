@@ -1,0 +1,9 @@
+{
+  "name": "izin-deutsch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vercel dev",
+    "check": "node --check api/[[...route]].js"
+  }
+}
