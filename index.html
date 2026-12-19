@@ -2238,9 +2238,15 @@ async function adminLogout(){
 
 let userEntryMode = 'register';
 let pendingVerificationId = sessionStorage.getItem('izinPendingVerification') || '';
+let pendingVerificationMode = sessionStorage.getItem('izinPendingVerificationMode') || '';
 
 function setUserEntryMode(mode) {
-  userEntryMode = mode === 'login' ? 'login' : 'register';
+  const nextMode = mode === 'login' ? 'login' : 'register';
+  if (pendingVerificationId && pendingVerificationMode && pendingVerificationMode !== nextMode) {
+    showToast('ابتدا درخواست تأیید فعلی را کامل کنید.');
+    return;
+  }
+  userEntryMode = nextMode;
   document.getElementById('registerFields').style.display = userEntryMode === 'register' ? 'block' : 'none';
   document.getElementById('loginFields').style.display = userEntryMode === 'login' ? 'block' : 'none';
   document.getElementById('registerModeBtn').className = userEntryMode === 'register' ? 'btn-pri de' : 'btn-sec de';
@@ -2529,7 +2535,9 @@ async function saveUserProfile() {
       }
       const requested = await apiRequest('/auth/request-code', { method:'POST', body });
       pendingVerificationId = requested.requestId;
+      pendingVerificationMode = userEntryMode;
       sessionStorage.setItem('izinPendingVerification', pendingVerificationId);
+      sessionStorage.setItem('izinPendingVerificationMode', pendingVerificationMode);
       document.getElementById('userEntrySubmitBtn').textContent = 'Bestätigen & Anmelden';
       showToast('📨 درخواست ثبت شد. کد را از مدیر دریافت کنید یا از او بخواهید درخواست را تأیید کند.');
       return;
@@ -2541,6 +2549,8 @@ async function saveUserProfile() {
     });
     pendingVerificationId = '';
     sessionStorage.removeItem('izinPendingVerification');
+    sessionStorage.removeItem('izinPendingVerificationMode');
+    pendingVerificationMode = '';
     document.getElementById('verificationCodeInput').value = '';
     document.getElementById('userEntrySubmitBtn').textContent = 'Code anfordern';
     apiAuthenticated = true;
