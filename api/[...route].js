@@ -252,7 +252,7 @@ export default async function handler(req, res) {
         request = { mode, firstName:first, lastName:last };
       } else {
         const { id, serial } = req.body || {};
-        if (!/^\\d+$/.test(String(id || '')) || !validSerial(serial)) throw fail('شناسه یا سریال نادرست است.', 401);
+        if (!/^\d+$/.test(String(id || '')) || !validSerial(serial)) throw fail('شناسه یا سریال نادرست است.', 401);
         const rows = await db(`app_users?select=id,locked&id=eq.${Number(id)}&serial=eq.${encodeURIComponent(String(serial))}&limit=1`);
         if (!rows[0] || rows[0].locked) throw fail(rows[0]?.locked ? 'این حساب توسط مدیر مسدود شده است.' : 'شناسه یا سریال نادرست است.', 401);
         request = { mode, userId:Number(rows[0].id) };
@@ -273,7 +273,7 @@ export default async function handler(req, res) {
       if (!raw) throw fail('درخواست پیدا نشد یا قبلاً استفاده شده است.', 404);
       let record;
       try { record = JSON.parse(raw); } catch { throw fail('درخواست تأیید نامعتبر است.', 400); }
-      if (record.status !== 'approved' && (!/^\\d{6}$/.test(code) || !constantTimeTextEquals(code, record.code))) throw fail('کد تأیید اشتباه است یا مدیر هنوز درخواست را تأیید نکرده است.', 401);
+      if (record.status !== 'approved' && (!/^\d{6}$/.test(code) || !constantTimeTextEquals(code, record.code))) throw fail('کد تأیید اشتباه است یا مدیر هنوز درخواست را تأیید نکرده است.', 401);
       let user;
       if (record.mode === 'register') {
         const demo = await getDemoConfig();
