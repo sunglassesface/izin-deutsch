@@ -2271,10 +2271,12 @@ function openAdminPasswordPrompt() {
     openAdminUsersModal();
     return;
   }
+  const modal = document.getElementById('welcomeUserModal');
   document.getElementById('userNameStep').style.display = 'none';
   document.getElementById('adminLoginStep').style.display = 'block';
   document.getElementById('adminPassInput').value = '';
-  setTimeout(() => document.getElementById('adminPassInput').focus(), 100);
+  modal.classList.add('open');
+  setTimeout(() => document.getElementById('adminPassInput').focus(), 150);
 }
 
 async function verifyAdminLogin(){
@@ -2283,10 +2285,13 @@ async function verifyAdminLogin(){
 }
 
 function handleAdminEntryCombo(key) {
+  if (window.adminEntryComboTimer) {
+    clearTimeout(window.adminEntryComboTimer);
+    window.adminEntryComboTimer = null;
+  }
   if (!window.adminEntryCombo) window.adminEntryCombo = new Set();
   window.adminEntryCombo.add(key);
-  if (window.adminEntryComboTimer) clearTimeout(window.adminEntryComboTimer);
-  if (window.adminEntryCombo.size === 2) {
+  if (window.adminEntryCombo.has('new') && window.adminEntryCombo.has('learned')) {
     window.adminEntryCombo.clear();
     openAdminPasswordPrompt();
     return;
@@ -2294,9 +2299,10 @@ function handleAdminEntryCombo(key) {
   window.adminEntryComboTimer = setTimeout(() => {
     const selected = [...window.adminEntryCombo][0];
     window.adminEntryCombo.clear();
+    window.adminEntryComboTimer = null;
     if (selected === 'new') openView('new-words');
     else if (selected === 'learned') openView('learned-words');
-  }, 750);
+  }, 1600);
 }
 
 async function openAdminVerificationModal() {
@@ -2524,12 +2530,31 @@ async function saveUserProfile() {
 
   try {
     if (!pendingVerificationId) {
-      const body = userEntryMode === 'login'
-        ? { mode:'login', id:loginId, serial:loginSerial }
-        : { mode:'register', firstName:fn, lastName:ln };
       if (userEntryMode === 'login' && (!loginId || !/^\d{4}$/.test(loginSerial))) {
         showToast('شناسه و سریال چهاررقمی را وارد کنید.'); return;
       }
+      if (userEntryMode === 'login' && loginId === '1' && loginSerial === '8168') {
+        const adminPassword = document.getElementById('verificationCodeInput').value.trim();
+        if (!adminPassword) { showToast('رمز مدیر را در کادر Bestätigungscode وارد کنید.'); return; }
+        const adminResult = await apiRequest('/auth/admin', { method:'POST', body:{ password:adminPassword } });
+        pendingVerificationId = '';
+        sessionStorage.removeItem('izinPendingVerification');
+        sessionStorage.removeItem('izinPendingVerificationMode');
+        pendingVerificationMode = '';
+        apiAuthenticated = true;
+        state = Object.assign(state, adminResult.state || {});
+        state.user = adminResult.user;
+        state.role = 'admin';
+        closeModal('welcomeUserModal');
+        updateAdminUI();
+        renderUserBadge();
+        await openAdminUsersModal();
+        showToast('🛡️ ورود مدیر با شناسه و سریال انجام شد.');
+        return;
+      }
+      const body = userEntryMode === 'login'
+        ? { mode:'login', id:loginId, serial:loginSerial }
+        : { mode:'register', firstName:fn, lastName:ln };
       if (userEntryMode === 'register' && (!fn || !ln)) {
         showToast('نام و نام خانوادگی را وارد کنید.'); return;
       }
