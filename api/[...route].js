@@ -225,7 +225,10 @@ async function getDemoConfig() {
 export default async function handler(req, res) {
   try {
     const route = req.query?.route;
-    const path = '/' + (Array.isArray(route) ? route.join('/') : route || '');
+    const queryPath = '/' + (Array.isArray(route) ? route.join('/') : route || '');
+    const requestPath = new URL(req.url || '/', 'http://localhost').pathname;
+    const normalizedPath = requestPath.replace(/^\/api(?=\/|$)/, '') || '/';
+    const path = normalizedPath !== '/' ? normalizedPath : queryPath;
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) assertSameOrigin(req);
     if (req.body && JSON.stringify(req.body).length > 1_000_000) throw fail('حجم اطلاعات ارسالی بیش از حد مجاز است.', 413);
 
