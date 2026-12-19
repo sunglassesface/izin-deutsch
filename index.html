@@ -1487,11 +1487,11 @@
 
       <!-- Row 1: New Words & Learned Words -->
       <div class="dash-summary-row">
-        <div class="stat-pill gold clickable" onclick="openView('new-words')">
+        <div class="stat-pill gold clickable" id="dashNewWordsCard" onclick="handleAdminEntryCombo('new')">
           <span class="num" id="dashNewWordsCount">0</span>
           <span class="lbl">✨ کلمات جدید (کلیک کنید)</span>
         </div>
-        <div class="stat-pill clickable" onclick="openView('learned-words')">
+        <div class="stat-pill clickable" id="dashLearnedWordsCard" onclick="handleAdminEntryCombo('learned')">
           <span class="num" id="dashLearnedWordsCount">0</span>
           <span class="lbl">🎓 یاد گرفته ها (کلیک کنید)</span>
         </div>
@@ -1797,45 +1797,38 @@
     </div>
   </div>
 
-<!-- ==================== MODAL 0: FIRST-TIME ROLE SELECTION & USER NAME ==================== -->
+<!-- ==================== MODAL 0: USER ENTRY ==================== -->
 <div class="modal-backdrop" id="welcomeUserModal">
   <div class="modal-card">
-    <div id="roleSelectStep">
+    <div id="userNameStep">
       <h3>👋 Willkommen!</h3>
-      <p>لطفاً نقش ورود خود را انتخاب کنید:</p>
-      <div class="role-grid">
-        <div class="role-card" onclick="chooseLoginRole('admin')">
-          <span class="r-icon">🛡️</span>
-          <span class="r-name">Administrator</span>
-        </div>
-        <div class="role-card" onclick="chooseLoginRole('user')">
-          <span class="r-icon">👤</span>
-          <span class="r-name">Benutzer</span>
-        </div>
+      <div class="nav-actions" style="margin:8px 0 12px;">
+        <button class="btn-pri de" id="registerModeBtn" onclick="setUserEntryMode('register')">Neues Konto</button>
+        <button class="btn-sec de" id="loginModeBtn" onclick="setUserEntryMode('login')">Mit ID anmelden</button>
+      </div>
+      <div id="registerFields">
+        <input type="text" class="fa-input de" id="firstNameInput" placeholder="Vorname" autocomplete="given-name" style="text-align:left;">
+        <input type="text" class="fa-input de" id="lastNameInput" placeholder="Nachname" autocomplete="family-name" style="text-align:left;">
+      </div>
+      <div id="loginFields" style="display:none;">
+        <input type="text" class="fa-input de" id="loginIdInput" placeholder="Benutzer-ID" inputmode="numeric" style="text-align:left;">
+        <input type="text" class="fa-input de" id="loginSerialInput" placeholder="Seriennummer" inputmode="numeric" maxlength="4" style="text-align:left;">
+      </div>
+      <label for="verificationCodeInput" class="de" style="display:block;text-align:left;margin:10px 2px 5px;">Bestätigungscode (6-stellig)</label>
+      <input type="text" class="fa-input de" id="verificationCodeInput" placeholder="6-stelliger Code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="text-align:left;letter-spacing:5px;">
+      <p id="verificationHelp" style="font-size:12px;color:var(--text-muted);text-align:center;margin:5px 0 10px;">ابتدا درخواست کد را ارسال کنید؛ مدیر کد شش‌رقمی را در اختیار شما می‌گذارد یا درخواست را تأیید می‌کند.</p>
+      <div class="nav-actions" style="margin-top:6px;">
+        <button class="btn-sec de" onclick="backToRoleSelect()">Zurück</button>
+        <button class="btn-pri de" id="userEntrySubmitBtn" onclick="saveUserProfile()">Code anfordern / Anmelden</button>
       </div>
     </div>
-
     <div id="adminLoginStep" style="display:none;">
       <h3>🛡️ Administrator</h3>
-      <p>رمز عبور ادمین را وارد کنید:</p>
-      <input type="password" class="de-input" id="adminPassInput" placeholder="Passwort eingeben..." autocomplete="off" style="margin-bottom:10px;">
+      <p class="de">Administrator-Passwort eingeben:</p>
+      <input type="password" class="de-input" id="adminPassInput" placeholder="Passwort eingeben..." autocomplete="current-password" style="margin-bottom:10px;">
       <div class="nav-actions" style="margin-top:0;">
-        <button class="btn-sec" onclick="backToRoleSelect()">← Zurück</button>
-        <button class="btn-pri" onclick="verifyAdminLogin()">ورود ادمین</button>
-      </div>
-    </div>
-
-    <div id="userNameStep" style="display:none;">
-      <h3>👤 Benutzer</h3>
-      <p style="font-size:12.5px; color:var(--text-muted); text-align:center; margin-bottom:10px;">
-        <strong>کاربر جدید:</strong> نام و نام خانوادگی خود را وارد کنید.<br>
-        <strong>اکانت قدیمی:</strong> به‌جای نام <strong>ID</strong> و به‌جای فامیلی <strong>سریال ۴ رقمی</strong> بزنید.
-      </p>
-      <input type="text" class="fa-input de" id="firstNameInput" placeholder="Vorname / یا ID اکانت قدیمی" style="text-align:left;">
-      <input type="text" class="fa-input de" id="lastNameInput" placeholder="Nachname / یا سریال ۴ رقمی" style="text-align:left;">
-      <div class="nav-actions" style="margin-top:6px;">
-        <button class="btn-sec de" onclick="backToRoleSelect()">← Zurück</button>
-        <button class="btn-pri de" onclick="saveUserProfile()">Speichern &amp; Starten</button>
+        <button class="btn-sec de" onclick="backToRoleSelect()">Zurück</button>
+        <button class="btn-pri de" onclick="verifyAdminLogin()">Anmelden</button>
       </div>
     </div>
   </div>
@@ -1972,6 +1965,9 @@
     <button class="btn-sec" style="width:100%; margin-bottom:10px; border-color:var(--emerald); color:#6ee7b7; font-size:13px;" onclick="closeModal('adminUsersModal'); openAdminPasswordsModal();">
       🔑 تغییر رمزهای برنامه (Passwörter ändern)
     </button>
+    <button class="btn-sec de" style="width:100%; margin-bottom:10px; border-color:var(--gold); color:var(--gold-light); font-size:13px;" onclick="openAdminVerificationModal()">
+      🔐 Code-Verifizierung (Bestätigungsanfragen)
+    </button>
     <div id="adminUsersListContainer" style="max-height:48vh; overflow-y:auto;"></div>
     <div class="nav-actions">
       <button class="btn-sec" onclick="adminCreateNewUser()">+ کاربر جدید</button>
@@ -1980,6 +1976,19 @@
   </div>
 </div>
 
+
+<!-- ==================== ADMIN VERIFICATION REQUESTS ==================== -->
+<div class="modal-backdrop" id="adminVerificationModal">
+  <div class="modal-card">
+    <h3 class="de">🔐 Code-Verifizierung</h3>
+    <p class="de" style="font-size:12px;color:var(--text-muted);">Offene Anfragen – den sechsstelligen Code mitteilen oder den Zugang direkt freigeben.</p>
+    <div id="adminVerificationList" style="max-height:58vh;overflow-y:auto;"></div>
+    <div class="nav-actions">
+      <button class="btn-sec de" onclick="closeModal('adminVerificationModal')">Zurück</button>
+      <button class="btn-pri de" onclick="openAdminVerificationModal()">Aktualisieren</button>
+    </div>
+  </div>
+</div>
 
 <!-- ==================== MODAL 7: ADMIN EDIT USER ID & SERIAL ==================== -->
 <div class="modal-backdrop" id="adminEditUserModal">
