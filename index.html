@@ -2536,7 +2536,7 @@ async function saveUserProfile() {
       if (userEntryMode === 'login' && loginId === '1' && loginSerial === '8168') {
         const adminPassword = document.getElementById('verificationCodeInput').value.trim();
         if (!adminPassword) { showToast('رمز مدیر را در کادر Bestätigungscode وارد کنید.'); return; }
-        const adminResult = await apiRequest('/auth/admin', { method:'POST', body:{ password:adminPassword } });
+        const adminResult = await apiRequest('/auth/admin-id', { method:'POST', body:{ id:loginId, serial:loginSerial, password:adminPassword } });
         pendingVerificationId = '';
         sessionStorage.removeItem('izinPendingVerification');
         sessionStorage.removeItem('izinPendingVerificationMode');
