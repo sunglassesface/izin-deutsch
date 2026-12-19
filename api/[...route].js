@@ -241,6 +241,67 @@ export default async function handler(req, res) {
       return json(res, 200, { ok: true, storage: 'redis' });
     }
 
+    if (path === '/auth/request-code' && req.method === 'POST') {
+      const mode = req.body?.mode === 'login' ? 'login' : 'register';
+      let request;
+      if (mode === 'register') {
+        const { firstName, lastName } = req.body || {};
+        if (!validName(firstName) || !validName(lastName)) throw fail('نام و نام خانوادگی الزامی است.');
+        const first = firstName.trim(), last = lastName.trim();
+        if (await redis('GET', nameKey(first, last))) throw fail('این نام و نام خانوادگی قبلاً ثبت شده است. برای ورود از شناسه و سریال استفاده کنید.', 409);
+        request = { mode, firstName:first, lastName:last };
+      } else {
+        const { id, serial } = req.body || {};
+        if (!/^\\d+$/.test(String(id || '')) || !validSerial(serial)) throw fail('شناسه یا سریال نادرست است.', 401);
+        const rows = await db(`app_users?select=id,locked&id=eq.${Number(id)}&serial=eq.${encodeURIComponent(String(serial))}&limit=1`);
+        if (!rows[0] || rows[0].locked) throw fail(rows[0]?.locked ? 'این حساب توسط مدیر مسدود شده است.' : 'شناسه یا سریال نادرست است.', 401);
+        request = { mode, userId:Number(rows[0].id) };
+      }
+      const requestId = randomBytes(18).toString('hex');
+      const code = String(randomBytes(4).readUInt32BE(0) % 1000000).padStart(6, '0');
+      const record = { id:requestId, ...request, code, status:'pending', createdAt:new Date().toISOString() };
+      await redis('SET', `izin:verification:${requestId}`, JSON.stringify(record));
+      await redis('SADD', 'izin:verification-requests', requestId);
+      return json(res, 201, { requestId, message:'درخواست کد تأیید برای مدیر ارسال شد.' });
+    }
+
+    if (path === '/auth/complete-verification' && req.method === 'POST') {
+      const requestId = String(req.body?.requestId || '');
+      const code = String(req.body?.code || '').trim();
+      if (!/^[a-f0-9]{36}$/.test(requestId)) throw fail('درخواست تأیید معتبر نیست.');
+      const raw = await redis('GET', `izin:verification:${requestId}`);
+      if (!raw) throw fail('درخواست پیدا نشد یا قبلاً استفاده شده است.', 404);
+      let record;
+      try { record = JSON.parse(raw); } catch { throw fail('درخواست تأیید نامعتبر است.', 400); }
+      if (record.status !== 'approved' && (!/^\\d{6}$/.test(code) || !constantTimeTextEquals(code, record.code))) throw fail('کد تأیید اشتباه است یا مدیر هنوز درخواست را تأیید نکرده است.', 401);
+      let user;
+      if (record.mode === 'register') {
+        const demo = await getDemoConfig();
+        const initialState = { demoMode:demo.demoMode, demoOverrides:demo.demoOverrides, userCustomDemo:false };
+        let created;
+        for (let attempt=0; attempt<5; attempt++) {
+          const serial = String(randomBytes(2).readUInt16BE(0) % 9000 + 1000);
+          try {
+            const rows = await db('app_users', { method:'POST', body:JSON.stringify({ first_name:record.firstName, last_name:record.lastName, serial, role:'user', data:initialState }) });
+            created = rows[0]; break;
+          } catch(error) {
+            if (error.dbCode === '23505' && /serial/i.test(error.dbMessage) && attempt < 4) continue;
+            if (error.dbCode === '23505') throw fail('این نام قبلاً ثبت شده است.', 409);
+            throw error;
+          }
+        }
+        if (!created) throw new Error('Could not create user');
+        user = created;
+      } else {
+        user = await getUser(record.userId);
+        if (!user || user.locked) throw fail('این حساب دیگر فعال نیست.', 401);
+      }
+      setSession(res, { role:'user', uid:user.id });
+      await redis('DEL', `izin:verification:${requestId}`);
+      await redis('SREM', 'izin:verification-requests', requestId);
+      return json(res, 200, { user:userDto(user), state:user.data || {} });
+    }
+
     if (path === '/auth/register' && req.method === 'POST') {
       const { firstName, lastName } = req.body || {};
       if (!validName(firstName) || !validName(lastName)) throw fail('نام و نام خانوادگی الزامی است (حداکثر ۸۰ نویسه).');
@@ -337,6 +398,43 @@ export default async function handler(req, res) {
       const config = safeDemoConfig(req.body?.config);
       await writeSetting('global_demo_config', JSON.stringify(config));
       return json(res, 200, { ok: true, config });
+    }
+
+    if (path === '/admin/verification-requests' && req.method === 'GET') {
+      await requireSession(req, true);
+      const ids = await redis('SMEMBERS', 'izin:verification-requests') || [];
+      const requests = (await Promise.all(ids.map(async id => {
+        const raw = await redis('GET', `izin:verification:${id}`);
+        if (!raw) return null;
+        try {
+          const r = JSON.parse(raw);
+          return { id:r.id, mode:r.mode, firstName:r.firstName || '', lastName:r.lastName || '', userId:r.userId || null, code:r.code, status:r.status, createdAt:r.createdAt };
+        } catch { return null; }
+      }))).filter(Boolean).sort((a,b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+      return json(res, 200, { requests });
+    }
+
+    if (path.startsWith('/admin/verification-requests/') && path.endsWith('/approve') && req.method === 'POST') {
+      await requireSession(req, true);
+      const id = path.split('/').slice(-2)[0];
+      if (!/^[a-f0-9]{36}$/.test(id)) throw fail('شناسه درخواست معتبر نیست.');
+      const key = `izin:verification:${id}`;
+      const raw = await redis('GET', key);
+      if (!raw) throw fail('درخواست پیدا نشد.', 404);
+      const record = JSON.parse(raw);
+      record.status = 'approved';
+      record.approvedAt = new Date().toISOString();
+      await redis('SET', key, JSON.stringify(record));
+      return json(res, 200, { ok:true });
+    }
+
+    if (path.startsWith('/admin/verification-requests/') && req.method === 'DELETE') {
+      await requireSession(req, true);
+      const id = path.split('/').pop();
+      if (!/^[a-f0-9]{36}$/.test(id)) throw fail('شناسه درخواست معتبر نیست.');
+      await redis('DEL', `izin:verification:${id}`);
+      await redis('SREM', 'izin:verification-requests', id);
+      return json(res, 200, { ok:true });
     }
 
     if (path === '/admin/users' && req.method === 'POST') {
