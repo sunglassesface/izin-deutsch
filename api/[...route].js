@@ -469,7 +469,7 @@ export default async function handler(req, res) {
       const record = JSON.parse(raw);
       record.status = 'approved';
       record.approvedAt = new Date().toISOString();
-      await redis('SET', key, JSON.stringify(record));
+      await redis('SET', key, JSON.stringify(record), 'KEEPTTL');
       return json(res, 200, { ok:true });
     }
 
