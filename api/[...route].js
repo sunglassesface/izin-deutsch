@@ -188,6 +188,16 @@ function constantTimeTextEquals(a, b) {
   const right = Buffer.from(String(b || ''), 'utf8');
   return left.length === right.length && left.length > 0 && timingSafeEqual(left, right);
 }
+function verificationClientKey(req) {
+  const forwarded = req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'];
+  const address = String(forwarded || 'unknown').split(',')[0].trim().slice(0, 100);
+  return createHmac('sha256', env('AUTH_SECRET')).update(address).digest('hex').slice(0, 32);
+}
+async function enforceRateLimit(key, limit, windowSeconds, message) {
+  const count = Number(await redis('INCR', key));
+  await redis('EXPIRE', key, windowSeconds);
+  if (!Number.isFinite(count) || count > limit) throw fail(message, 429);
+}
 async function readSetting(key) {
   const rows = await db(`app_settings?select=value&key=eq.${encodeURIComponent(key)}&limit=1`);
   return rows[0]?.value ?? null;
@@ -251,6 +261,7 @@ export default async function handler(req, res) {
     }
 
     if (path === '/auth/request-code' && req.method === 'POST') {
+      await enforceRateLimit(`izin:rate:verification-request:${verificationClientKey(req)}`, 5, 600, 'تعداد درخواست‌ها بیش از حد مجاز است. ۱۰ دقیقه بعد دوباره تلاش کنید.');
       const mode = req.body?.mode === 'login' ? 'login' : 'register';
       let request;
       if (mode === 'register') {
@@ -269,7 +280,7 @@ export default async function handler(req, res) {
       const requestId = randomBytes(18).toString('hex');
       const code = String(randomBytes(4).readUInt32BE(0) % 1000000).padStart(6, '0');
       const record = { id:requestId, ...request, code, status:'pending', createdAt:new Date().toISOString() };
-      await redis('SET', `izin:verification:${requestId}`, JSON.stringify(record));
+      await redis('SET', `izin:verification:${requestId}`, JSON.stringify(record), 'EX', 600);
       await redis('SADD', 'izin:verification-requests', requestId);
       return json(res, 201, { requestId, message:'درخواست کد تأیید برای مدیر ارسال شد.' });
     }
@@ -296,7 +307,10 @@ export default async function handler(req, res) {
       if (!raw) throw fail('درخواست پیدا نشد یا قبلاً استفاده شده است.', 404);
       let record;
       try { record = JSON.parse(raw); } catch { throw fail('درخواست تأیید نامعتبر است.', 400); }
-      if (record.status !== 'approved' && (!/^\d{6}$/.test(code) || !constantTimeTextEquals(code, record.code))) throw fail('کد تأیید اشتباه است یا مدیر هنوز درخواست را تأیید نکرده است.', 401);
+      if (record.status !== 'approved') {
+        await enforceRateLimit(`izin:verification-attempts:${requestId}`, 5, 600, 'حداکثر ۵ بار فرصت وارد کردن کد دارید. درخواست تازه ایجاد کنید.');
+        if (!/^\d{6}$/.test(code) || !constantTimeTextEquals(code, record.code)) throw fail('کد تأیید اشتباه است یا مدیر هنوز درخواست را تأیید نکرده است.', 401);
+      }
       let user;
       if (record.mode === 'register') {
         const demo = await getDemoConfig();
@@ -360,20 +374,6 @@ export default async function handler(req, res) {
       if (!user || user.locked) throw fail(user?.locked ? 'این حساب توسط مدیر مسدود شده است.' : 'شناسه یا سریال نادرست است.', 401);
       setSession(res, { role: 'user', uid: user.id });
       return json(res, 200, { user: userDto(user), state: user.data || {} });
-    }
-
-    if (path === '/auth/admin-id' && req.method === 'POST') {
-      const { id, serial, password } = req.body || {};
-      if (String(id) !== '1' || String(serial) !== '8168') throw fail('شناسه یا سریال مدیر نادرست است.', 401);
-      const rows = await db('app_users?select=id,locked&id=eq.1&serial=eq.8168&limit=1');
-      const account = rows[0];
-      if (!account || account.locked) throw fail('حساب مدیر با شناسه و سریال تعیین‌شده پیدا نشد یا غیرفعال است.', 401);
-      if (typeof password !== 'string' || password.length < 1 || password.length > 256) throw fail('رمز مدیر را وارد کنید.', 401);
-      const stored = await readSetting('admin_password_hash') || process.env.ADMIN_PASSWORD_HASH;
-      const valid = stored ? passwordMatches(password, stored) : constantTimeTextEquals(password, process.env.ADMIN_PASSWORD);
-      if (!valid) throw fail('رمز مدیر اشتباه است.', 401);
-      setSession(res, { role: 'admin', uid: 0 });
-      return json(res, 200, { user: { id: -1, firstName: 'Administrator', lastName: '', role: 'admin' }, state: {} });
     }
 
     if (path === '/auth/admin' && req.method === 'POST') {
@@ -469,7 +469,7 @@ export default async function handler(req, res) {
       const record = JSON.parse(raw);
       record.status = 'approved';
       record.approvedAt = new Date().toISOString();
-      await redis('SET', key, JSON.stringify(record));
+      await redis('SET', key, JSON.stringify(record), 'KEEPTTL');
       return json(res, 200, { ok:true });
     }
 

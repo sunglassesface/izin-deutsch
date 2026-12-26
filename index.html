@@ -2588,25 +2588,6 @@ async function saveUserProfile() {
   }
 
   try {
-      if (userEntryMode === 'login' && loginId === '1' && loginSerial === '8168') {
-        const adminPassword = document.getElementById('verificationCodeInput').value.trim();
-        if (!adminPassword) { showToast('رمز مدیر را در کادر Bestätigungscode وارد کنید.'); return; }
-        const adminResult = await apiRequest('/auth/admin-id', { method:'POST', body:{ id:loginId, serial:loginSerial, password:adminPassword } });
-        pendingVerificationId = '';
-        sessionStorage.removeItem('izinPendingVerification');
-        sessionStorage.removeItem('izinPendingVerificationMode');
-        pendingVerificationMode = '';
-        apiAuthenticated = true;
-        state = Object.assign(state, adminResult.state || {});
-        state.user = adminResult.user;
-        state.role = 'admin';
-        closeModal('welcomeUserModal');
-        updateAdminUI();
-        renderUserBadge();
-        await openAdminUsersModal();
-        showToast('🛡️ ورود مدیر با شناسه و سریال انجام شد.');
-        return;
-      }
     if (!pendingVerificationId) {
       if (userEntryMode === 'login' && (!loginId || !/^\d{4}$/.test(loginSerial))) {
         showToast('شناسه و سریال چهاررقمی را وارد کنید.'); return;
