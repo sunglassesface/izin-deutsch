@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "dev": "vercel dev",
-    "check": "node --check api/[[...route]].js"
+    "check": "node --check \"api/[...route].js\""
   }
 }
